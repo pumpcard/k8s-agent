@@ -34,6 +34,9 @@ type ClusterMetricsPayload struct {
 	// Control plane facts from the discovery API (serverinfo.go). Both are omitted when discovery failed.
 	ServerVersion              string `json:"server_version,omitempty"`               // GitVersion, e.g. "v1.33.4"
 	ResizeSubresourceAvailable *bool  `json:"resize_subresource_available,omitempty"` // v1 serves pods/resize (in-place pod resize)
+
+	// VerticalPodAutoscalers is always sent, as [] when the VPA CRD is absent (see CollectVerticalPodAutoscalers).
+	VerticalPodAutoscalers []VPAInfo `json:"vertical_pod_autoscalers"`
 }
 
 // ResourceMetrics matches API: both string quantities and numeric fields required.
