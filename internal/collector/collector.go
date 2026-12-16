@@ -30,6 +30,10 @@ type ClusterMetricsPayload struct {
 	Karpenter   *KarpenterMetrics `json:"karpenter,omitempty"`
 	HPAs        *HPAMetrics       `json:"hpas,omitempty"`
 	KEDA        *KEDAMetrics      `json:"keda,omitempty"`
+
+	// Control plane facts from the discovery API (serverinfo.go). Both are omitted when discovery failed.
+	ServerVersion              string `json:"server_version,omitempty"`               // GitVersion, e.g. "v1.33.4"
+	ResizeSubresourceAvailable *bool  `json:"resize_subresource_available,omitempty"` // v1 serves pods/resize (in-place pod resize)
 }
 
 // ResourceMetrics matches API: both string quantities and numeric fields required.
