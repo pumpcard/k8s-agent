@@ -25,6 +25,10 @@ rules:
   - apiGroups: [""]
     resources: ["services"]
     verbs: ["get", "list", "watch"]
+  # Read LimitRanges and ResourceQuotas: namespace constraints that can reject a resize
+  - apiGroups: [""]
+    resources: ["limitranges", "resourcequotas"]
+    verbs: ["get", "list", "watch"]
   # Read events for cluster health (core and events.k8s.io APIs)
   - apiGroups: ["", "events.k8s.io"]
     resources: ["events"]

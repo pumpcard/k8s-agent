@@ -39,6 +39,10 @@ type ClusterMetricsPayload struct {
 	// VerticalPodAutoscalers with true means the cluster has none.
 	VPAListComplete        bool      `json:"vpa_list_complete"`
 	VerticalPodAutoscalers []VPAInfo `json:"vertical_pod_autoscalers"`
+
+	// Namespace resize constraints (see limits.go). Always lists, [] when none or on list failure.
+	LimitRanges    []LimitRangeInfo    `json:"limit_ranges"`
+	ResourceQuotas []ResourceQuotaInfo `json:"resource_quotas"`
 }
 
 // ResourceMetrics matches API: both string quantities and numeric fields required.
