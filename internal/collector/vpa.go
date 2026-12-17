@@ -39,29 +39,28 @@ var vpaGVR = schema.GroupVersionResource{
 // defaultVPAUpdateMode is what the VPA API applies when spec.updatePolicy.updateMode is unset.
 const defaultVPAUpdateMode = "Auto"
 
-// CollectVerticalPodAutoscalers lists every VerticalPodAutoscaler in the cluster. It never fails the
-// snapshot: when the VPA CRD is not installed (the API server answers 404, or no kind matches) or the
-// list fails for any other reason, it returns an empty, non-nil list so the payload still carries
-// "vertical_pod_autoscalers": [].
-func CollectVerticalPodAutoscalers(ctx context.Context, dynClient dynamic.Interface) []VPAInfo {
-	vpas := []VPAInfo{}
+// CollectVerticalPodAutoscalers lists every VerticalPodAutoscaler. A false bool means the
+// read failed; the empty slice is not "no VPAs". A missing CRD is a complete empty list.
+// Either way the snapshot itself still succeeds.
+func CollectVerticalPodAutoscalers(ctx context.Context, dynClient dynamic.Interface) (bool, []VPAInfo) {
 	if dynClient == nil {
-		return vpas
+		return false, []VPAInfo{}
 	}
 	list, err := dynClient.Resource(vpaGVR).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
-			vpaLog.Debug("vpa_crd_not_installed", "error", err)
-		} else {
-			vpaLog.Warn("vpa_list_failed", "error", err)
+			vpaLog.Info("vpa_crd_not_installed", "error", err)
+			return true, []VPAInfo{}
 		}
-		return vpas
+		vpaLog.Warn("vpa_list_failed", "error", err)
+		return false, []VPAInfo{}
 	}
+	vpas := make([]VPAInfo, 0, len(list.Items))
 	for i := range list.Items {
 		vpas = append(vpas, vpaFromUnstructured(&list.Items[i]))
 	}
 	vpaLog.Info("vpas_collected", "count", len(vpas))
-	return vpas
+	return true, vpas
 }
 
 func vpaFromUnstructured(obj *unstructured.Unstructured) VPAInfo {

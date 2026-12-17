@@ -44,7 +44,10 @@ func TestCollectVerticalPodAutoscalers(t *testing.T) {
 		"updatePolicy": map[string]any{"updateMode": "Off"},
 	})
 
-	got := CollectVerticalPodAutoscalers(context.Background(), newVPAFakeClient(auto, off))
+	complete, got := CollectVerticalPodAutoscalers(context.Background(), newVPAFakeClient(auto, off))
+	if !complete {
+		t.Fatal("vpa list incomplete")
+	}
 
 	want := []VPAInfo{
 		{Namespace: "payments", Name: "checkout-api-vpa", UpdateMode: "Auto", Target: VPATarget{Kind: "Deployment", Name: "checkout-api"}},
@@ -74,27 +77,32 @@ func TestCollectVerticalPodAutoscalers_DefaultsUpdateModeToAuto(t *testing.T) {
 		"updatePolicy": map[string]any{"minReplicas": int64(2)},
 	})
 
-	got := CollectVerticalPodAutoscalers(context.Background(), newVPAFakeClient(noPolicy, policyWithoutMode))
+	complete, got := CollectVerticalPodAutoscalers(context.Background(), newVPAFakeClient(noPolicy, policyWithoutMode))
+	if !complete {
+		t.Fatal("vpa list incomplete")
+	}
 
 	if len(got) != 2 || got[0].UpdateMode != "Auto" || got[1].UpdateMode != "Auto" {
 		t.Fatalf("vpas = %+v, want both in update mode Auto", got)
 	}
 }
 
-func TestCollectVerticalPodAutoscalers_ListErrorsSendEmptyList(t *testing.T) {
+func TestCollectVerticalPodAutoscalers_ListErrors(t *testing.T) {
 	tests := []struct {
-		name     string
-		err      error
-		wantWarn bool
+		name         string
+		err          error
+		wantComplete bool
+		wantJSON     string
+		wantLog      string
 	}{
-		{name: "crd not installed", err: apierrors.NewNotFound(vpaGVR.GroupResource(), ""), wantWarn: false},
-		{name: "forbidden", err: apierrors.NewForbidden(vpaGVR.GroupResource(), "", nil), wantWarn: true},
+		{name: "crd not installed", err: apierrors.NewNotFound(vpaGVR.GroupResource(), ""), wantComplete: true, wantJSON: "[]", wantLog: "vpa_crd_not_installed"},
+		{name: "forbidden", err: apierrors.NewForbidden(vpaGVR.GroupResource(), "", nil), wantComplete: false, wantJSON: "[]", wantLog: "vpa_list_failed"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var logs bytes.Buffer
 			orig := vpaLog
-			vpaLog = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			vpaLog = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
 			defer func() { vpaLog = orig }()
 
 			dynClient := newVPAFakeClient()
@@ -102,21 +110,31 @@ func TestCollectVerticalPodAutoscalers_ListErrorsSendEmptyList(t *testing.T) {
 				return true, nil, tt.err
 			})
 
-			got := CollectVerticalPodAutoscalers(context.Background(), dynClient)
+			complete, got := CollectVerticalPodAutoscalers(context.Background(), dynClient)
 
-			if data, _ := json.Marshal(got); string(data) != "[]" {
-				t.Fatalf("vpas json = %s, want []", data)
+			if complete != tt.wantComplete {
+				t.Fatalf("complete = %v, want %v", complete, tt.wantComplete)
 			}
-			loud := strings.Contains(logs.String(), `"level":"WARN"`) || strings.Contains(logs.String(), `"level":"ERROR"`)
-			if loud != tt.wantWarn {
-				t.Errorf("logged at warn/error = %v, want %v; logs: %s", loud, tt.wantWarn, logs.String())
+			if data, _ := json.Marshal(got); string(data) != tt.wantJSON {
+				t.Fatalf("vpas json = %s, want %s", data, tt.wantJSON)
+			}
+			if !strings.Contains(logs.String(), tt.wantLog) {
+				t.Errorf("logs = %s, want %s", logs.String(), tt.wantLog)
+			}
+			warned := strings.Contains(logs.String(), `"level":"WARN"`)
+			if warned != !tt.wantComplete {
+				t.Errorf("warned = %v, want %v; logs: %s", warned, !tt.wantComplete, logs.String())
 			}
 		})
 	}
 }
 
 func TestCollectVerticalPodAutoscalers_NilClient(t *testing.T) {
-	if data, _ := json.Marshal(CollectVerticalPodAutoscalers(context.Background(), nil)); string(data) != "[]" {
+	complete, got := CollectVerticalPodAutoscalers(context.Background(), nil)
+	if complete {
+		t.Fatal("nil client reported a complete list")
+	}
+	if data, _ := json.Marshal(got); string(data) != "[]" {
 		t.Fatalf("vpas json = %s, want []", data)
 	}
 }
