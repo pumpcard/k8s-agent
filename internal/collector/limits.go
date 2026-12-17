@@ -34,20 +34,17 @@ type ResourceQuotaInfo struct {
 	Used      map[string]string `json:"used"`
 }
 
-// CollectLimitRanges lists LimitRanges in every namespace except kube-system. A list failure
-// (RBAC, API) is logged and yields an empty list so the snapshot still goes out.
-func CollectLimitRanges(ctx context.Context, client kubernetes.Interface) []LimitRangeInfo {
-	out := []LimitRangeInfo{}
+// CollectLimitRanges lists LimitRanges in every namespace. A false bool means the
+// read failed; the empty slice is not "no LimitRanges". The snapshot still goes out.
+func CollectLimitRanges(ctx context.Context, client kubernetes.Interface) (bool, []LimitRangeInfo) {
 	list, err := client.CoreV1().LimitRanges(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		collectorLog.Warn("limitranges_list_failed", "error", err)
-		return out
+		return false, []LimitRangeInfo{}
 	}
+	out := make([]LimitRangeInfo, 0, len(list.Items))
 	for i := range list.Items {
 		lr := &list.Items[i]
-		if lr.Namespace == metav1.NamespaceSystem {
-			continue
-		}
 		items := make([]LimitRangeItem, 0, len(lr.Spec.Limits))
 		for _, limit := range lr.Spec.Limits {
 			items = append(items, LimitRangeItem{
@@ -62,23 +59,20 @@ func CollectLimitRanges(ctx context.Context, client kubernetes.Interface) []Limi
 		out = append(out, LimitRangeInfo{Namespace: lr.Namespace, Name: lr.Name, Limits: items})
 	}
 	collectorLog.Info("limitranges_collected", "count", len(out))
-	return out
+	return true, out
 }
 
-// CollectResourceQuotas lists ResourceQuotas in every namespace except kube-system. A list
-// failure (RBAC, API) is logged and yields an empty list so the snapshot still goes out.
-func CollectResourceQuotas(ctx context.Context, client kubernetes.Interface) []ResourceQuotaInfo {
-	out := []ResourceQuotaInfo{}
+// CollectResourceQuotas lists ResourceQuotas in every namespace. A false bool means the
+// read failed; the empty slice is not "no ResourceQuotas". The snapshot still goes out.
+func CollectResourceQuotas(ctx context.Context, client kubernetes.Interface) (bool, []ResourceQuotaInfo) {
 	list, err := client.CoreV1().ResourceQuotas(metav1.NamespaceAll).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		collectorLog.Warn("resourcequotas_list_failed", "error", err)
-		return out
+		return false, []ResourceQuotaInfo{}
 	}
+	out := make([]ResourceQuotaInfo, 0, len(list.Items))
 	for i := range list.Items {
 		rq := &list.Items[i]
-		if rq.Namespace == metav1.NamespaceSystem {
-			continue
-		}
 		out = append(out, ResourceQuotaInfo{
 			Namespace: rq.Namespace,
 			Name:      rq.Name,
@@ -87,7 +81,7 @@ func CollectResourceQuotas(ctx context.Context, client kubernetes.Interface) []R
 		})
 	}
 	collectorLog.Info("resourcequotas_collected", "count", len(out))
-	return out
+	return true, out
 }
 
 // resourceListToMap renders a ResourceList as resource name -> quantity string. The map is never

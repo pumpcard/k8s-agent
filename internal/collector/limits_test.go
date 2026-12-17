@@ -43,40 +43,68 @@ func toJSON(t *testing.T, v any) string {
 	return string(data)
 }
 
-func TestCollectLimits_SkipsKubeSystem(t *testing.T) {
+func TestCollectLimits_IncludesKubeSystem(t *testing.T) {
 	ctx := context.Background()
 	client := k8sfake.NewSimpleClientset(
 		newLimitRange("payments", "limits"), newLimitRange(metav1.NamespaceSystem, "limits"),
 		newResourceQuota("payments", "quota"), newResourceQuota(metav1.NamespaceSystem, "quota"),
 	)
 
-	limitRanges := CollectLimitRanges(ctx, client)
-	wantLimitRange := `[{"namespace":"payments","name":"limits","limits":[{"type":"Container",` +
+	complete, limitRanges := CollectLimitRanges(ctx, client)
+	if !complete {
+		t.Fatal("limit ranges incomplete")
+	}
+	gotLimits := map[string]string{}
+	for _, lr := range limitRanges {
+		gotLimits[lr.Namespace] = toJSON(t, lr)
+	}
+	wantPaymentsLimit := `{"namespace":"payments","name":"limits","limits":[{"type":"Container",` +
 		`"max":{"cpu":"2","memory":"2Gi"},"default":{"cpu":"500m","memory":"256Mi"},` +
-		`"default_request":{"cpu":"100m","memory":"128Mi"}}]}]`
-	if got := toJSON(t, limitRanges); got != wantLimitRange {
-		t.Errorf("limit_ranges JSON\n got %s\nwant %s", got, wantLimitRange)
+		`"default_request":{"cpu":"100m","memory":"128Mi"}}]}`
+	if gotLimits["payments"] != wantPaymentsLimit {
+		t.Errorf("payments limit range\n got %s\nwant %s", gotLimits["payments"], wantPaymentsLimit)
+	}
+	if _, ok := gotLimits[metav1.NamespaceSystem]; !ok {
+		t.Errorf("limit ranges = %s, want kube-system included", toJSON(t, limitRanges))
 	}
 
-	quotas := CollectResourceQuotas(ctx, client)
-	wantQuota := `[{"namespace":"payments","name":"quota","hard":{"pods":"20","requests.cpu":"10"},"used":{"pods":"3","requests.cpu":"2"}}]`
-	if got := toJSON(t, quotas); got != wantQuota {
-		t.Errorf("resource_quotas JSON\n got %s\nwant %s", got, wantQuota)
+	complete, quotas := CollectResourceQuotas(ctx, client)
+	if !complete {
+		t.Fatal("resource quotas incomplete")
+	}
+	gotQuotas := map[string]string{}
+	for _, rq := range quotas {
+		gotQuotas[rq.Namespace] = toJSON(t, rq)
+	}
+	wantPaymentsQuota := `{"namespace":"payments","name":"quota","hard":{"pods":"20","requests.cpu":"10"},"used":{"pods":"3","requests.cpu":"2"}}`
+	if gotQuotas["payments"] != wantPaymentsQuota {
+		t.Errorf("payments quota\n got %s\nwant %s", gotQuotas["payments"], wantPaymentsQuota)
+	}
+	if _, ok := gotQuotas[metav1.NamespaceSystem]; !ok {
+		t.Errorf("resource quotas = %s, want kube-system included", toJSON(t, quotas))
 	}
 }
 
 func TestCollectLimits_EmptyCluster(t *testing.T) {
 	ctx := context.Background()
 	client := k8sfake.NewSimpleClientset()
-	if got := toJSON(t, CollectLimitRanges(ctx, client)); got != "[]" {
+	complete, limitRanges := CollectLimitRanges(ctx, client)
+	if !complete {
+		t.Fatal("limit ranges incomplete")
+	}
+	if got := toJSON(t, limitRanges); got != "[]" {
 		t.Errorf("limit_ranges JSON = %s, want []", got)
 	}
-	if got := toJSON(t, CollectResourceQuotas(ctx, client)); got != "[]" {
+	complete, quotas := CollectResourceQuotas(ctx, client)
+	if !complete {
+		t.Fatal("resource quotas incomplete")
+	}
+	if got := toJSON(t, quotas); got != "[]" {
 		t.Errorf("resource_quotas JSON = %s, want []", got)
 	}
 }
 
-func TestCollectLimits_ListFailureSendsEmptyLists(t *testing.T) {
+func TestCollectLimits_ListFailureIsIncomplete(t *testing.T) {
 	ctx := context.Background()
 	client := k8sfake.NewSimpleClientset(newLimitRange("payments", "limits"), newResourceQuota("payments", "quota"))
 	forbidden := func(k8stesting.Action) (bool, runtime.Object, error) {
@@ -85,10 +113,18 @@ func TestCollectLimits_ListFailureSendsEmptyLists(t *testing.T) {
 	client.PrependReactor("list", "limitranges", forbidden)
 	client.PrependReactor("list", "resourcequotas", forbidden)
 
-	if got := toJSON(t, CollectLimitRanges(ctx, client)); got != "[]" {
+	complete, limitRanges := CollectLimitRanges(ctx, client)
+	if complete {
+		t.Fatal("limit ranges reported complete on list failure")
+	}
+	if got := toJSON(t, limitRanges); got != "[]" {
 		t.Errorf("limit_ranges JSON on list failure = %s, want []", got)
 	}
-	if got := toJSON(t, CollectResourceQuotas(ctx, client)); got != "[]" {
+	complete, quotas := CollectResourceQuotas(ctx, client)
+	if complete {
+		t.Fatal("resource quotas reported complete on list failure")
+	}
+	if got := toJSON(t, quotas); got != "[]" {
 		t.Errorf("resource_quotas JSON on list failure = %s, want []", got)
 	}
 }
