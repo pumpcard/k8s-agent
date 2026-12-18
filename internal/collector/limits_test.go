@@ -85,6 +85,32 @@ func TestCollectLimits_IncludesKubeSystem(t *testing.T) {
 	}
 }
 
+func TestCollectResourceQuotas_UsesEnforcedHardAndScopes(t *testing.T) {
+	ctx := context.Background()
+	quota := newResourceQuota("payments", "quota")
+	quota.Spec.Hard = corev1.ResourceList{corev1.ResourceRequestsCPU: quantity("8")}
+	quota.Status.Hard = corev1.ResourceList{corev1.ResourceRequestsCPU: quantity("4")}
+	quota.Spec.Scopes = []corev1.ResourceQuotaScope{corev1.ResourceQuotaScopeNotBestEffort}
+	quota.Spec.ScopeSelector = &corev1.ScopeSelector{
+		MatchExpressions: []corev1.ScopedResourceSelectorRequirement{{
+			ScopeName: corev1.ResourceQuotaScopePriorityClass,
+			Operator:  corev1.ScopeSelectorOpIn,
+			Values:    []string{"high"},
+		}},
+	}
+	client := k8sfake.NewSimpleClientset(quota)
+
+	complete, quotas := CollectResourceQuotas(ctx, client)
+	if !complete {
+		t.Fatal("resource quotas incomplete")
+	}
+	want := `[{"namespace":"payments","name":"quota","hard":{"requests.cpu":"4"},"used":{"pods":"3","requests.cpu":"2"},` +
+		`"scopes":["NotBestEffort"],"scope_selector":{"match_expressions":[{"scope_name":"PriorityClass","operator":"In","values":["high"]}]}}]`
+	if got := toJSON(t, quotas); got != want {
+		t.Errorf("resource_quotas JSON\n got %s\nwant %s", got, want)
+	}
+}
+
 func TestCollectLimits_EmptyCluster(t *testing.T) {
 	ctx := context.Background()
 	client := k8sfake.NewSimpleClientset()

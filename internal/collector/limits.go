@@ -25,13 +25,27 @@ type LimitRangeInfo struct {
 	Limits    []LimitRangeItem `json:"limits"`
 }
 
-// ResourceQuotaInfo carries spec.hard and status.used, keyed by resource name
-// (e.g. "requests.cpu", "limits.memory", "pods") with quantity-string values.
+// ResourceQuotaInfo carries the enforced quota ceiling and usage, keyed by resource
+// name (e.g. "requests.cpu", "limits.memory", "pods") with quantity-string values.
+// Hard is status.hard when the quota controller has written it, otherwise spec.hard.
+// Scopes and ScopeSelector are omitted when the quota applies to every pod.
 type ResourceQuotaInfo struct {
-	Namespace string            `json:"namespace"`
-	Name      string            `json:"name"`
-	Hard      map[string]string `json:"hard"`
-	Used      map[string]string `json:"used"`
+	Namespace     string                      `json:"namespace"`
+	Name          string                      `json:"name"`
+	Hard          map[string]string           `json:"hard"`
+	Used          map[string]string           `json:"used"`
+	Scopes        []string                    `json:"scopes,omitempty"`
+	ScopeSelector *ResourceQuotaScopeSelector `json:"scope_selector,omitempty"`
+}
+
+type ResourceQuotaScopeSelector struct {
+	MatchExpressions []ResourceQuotaScopeRequirement `json:"match_expressions,omitempty"`
+}
+
+type ResourceQuotaScopeRequirement struct {
+	ScopeName string   `json:"scope_name"`
+	Operator  string   `json:"operator"`
+	Values    []string `json:"values,omitempty"`
 }
 
 // CollectLimitRanges lists LimitRanges in every namespace. A false bool means the
@@ -73,15 +87,49 @@ func CollectResourceQuotas(ctx context.Context, client kubernetes.Interface) (bo
 	out := make([]ResourceQuotaInfo, 0, len(list.Items))
 	for i := range list.Items {
 		rq := &list.Items[i]
+		hard := rq.Status.Hard
+		if len(hard) == 0 {
+			hard = rq.Spec.Hard
+		}
 		out = append(out, ResourceQuotaInfo{
-			Namespace: rq.Namespace,
-			Name:      rq.Name,
-			Hard:      resourceListToMap(rq.Spec.Hard),
-			Used:      resourceListToMap(rq.Status.Used),
+			Namespace:     rq.Namespace,
+			Name:          rq.Name,
+			Hard:          resourceListToMap(hard),
+			Used:          resourceListToMap(rq.Status.Used),
+			Scopes:        quotaScopes(rq.Spec.Scopes),
+			ScopeSelector: quotaScopeSelector(rq.Spec.ScopeSelector),
 		})
 	}
 	collectorLog.Info("resourcequotas_collected", "count", len(out))
 	return true, out
+}
+
+func quotaScopes(scopes []corev1.ResourceQuotaScope) []string {
+	if len(scopes) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(scopes))
+	for _, scope := range scopes {
+		out = append(out, string(scope))
+	}
+	return out
+}
+
+func quotaScopeSelector(selector *corev1.ScopeSelector) *ResourceQuotaScopeSelector {
+	if selector == nil || len(selector.MatchExpressions) == 0 {
+		return nil
+	}
+	out := &ResourceQuotaScopeSelector{
+		MatchExpressions: make([]ResourceQuotaScopeRequirement, 0, len(selector.MatchExpressions)),
+	}
+	for _, expr := range selector.MatchExpressions {
+		out.MatchExpressions = append(out.MatchExpressions, ResourceQuotaScopeRequirement{
+			ScopeName: string(expr.ScopeName),
+			Operator:  string(expr.Operator),
+			Values:    expr.Values,
+		})
+	}
+	return out
 }
 
 // resourceListToMap renders a ResourceList as resource name -> quantity string. The map is never
