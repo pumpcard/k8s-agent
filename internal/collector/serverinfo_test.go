@@ -119,6 +119,17 @@ func TestCollectServerInfo_DiscoveryErrorOmitsFieldsAndLogsOnce(t *testing.T) {
 	}
 }
 
+func TestCollectServerInfo_EmptyV1ResourceListOmitsFields(t *testing.T) {
+	now := time.Now()
+	cache := newTestServerInfoCache(&now)
+
+	// client-go turns a 404 on /api/v1 into an empty resource list and a nil error.
+	serverVersion, resize := cache.get(newDiscoveryClient("v1.33.4").Discovery())
+	if serverVersion != "" || resize != nil {
+		t.Fatalf("got %q/%v, want both empty when the v1 resource list is empty", serverVersion, resize)
+	}
+}
+
 func TestCollectServerInfo_CachesForRefreshInterval(t *testing.T) {
 	client := newDiscoveryClient("v1.33.4", "pods", "pods/resize")
 	versionCalls := 0

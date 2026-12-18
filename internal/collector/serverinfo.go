@@ -74,6 +74,11 @@ func fetchServerInfo(disco discovery.DiscoveryInterface) (version string, resize
 	if err != nil {
 		return "", false, fmt.Errorf("v1 resources: %w", err)
 	}
+	// client-go turns a 404 on /api/v1 into an empty list and a nil error. A real
+	// core v1 discovery document always lists resources such as pods.
+	if resources == nil || len(resources.APIResources) == 0 {
+		return "", false, fmt.Errorf("v1 resources: empty list")
+	}
 	for _, r := range resources.APIResources {
 		if r.Name == "pods/resize" {
 			return info.GitVersion, true, nil
