@@ -26,7 +26,7 @@ type VPATarget struct {
 type VPAInfo struct {
 	Namespace  string    `json:"namespace"`
 	Name       string    `json:"name"`
-	UpdateMode string    `json:"update_mode"` // spec.updatePolicy.updateMode; "Auto" when unset, as the VPA API defaults it
+	UpdateMode string    `json:"update_mode"` // spec.updatePolicy.updateMode; "Recreate" when unset, as the v1 API defaults it
 	Target     VPATarget `json:"target"`
 }
 
@@ -36,8 +36,8 @@ var vpaGVR = schema.GroupVersionResource{
 	Resource: "verticalpodautoscalers",
 }
 
-// defaultVPAUpdateMode is what the VPA API applies when spec.updatePolicy.updateMode is unset.
-const defaultVPAUpdateMode = "Auto"
+// defaultVPAUpdateMode is what autoscaling.k8s.io/v1 applies when spec.updatePolicy.updateMode is unset.
+const defaultVPAUpdateMode = "Recreate"
 
 // CollectVerticalPodAutoscalers lists every VerticalPodAutoscaler. A false bool means the
 // read failed; the empty slice is not "no VPAs". A missing CRD is a complete empty list.

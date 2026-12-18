@@ -68,7 +68,7 @@ func TestCollectVerticalPodAutoscalers(t *testing.T) {
 	}
 }
 
-func TestCollectVerticalPodAutoscalers_DefaultsUpdateModeToAuto(t *testing.T) {
+func TestCollectVerticalPodAutoscalers_DefaultsUpdateModeToRecreate(t *testing.T) {
 	noPolicy := vpaObject("default", "api-vpa", map[string]any{
 		"targetRef": map[string]any{"kind": "Deployment", "name": "api"},
 	})
@@ -82,8 +82,8 @@ func TestCollectVerticalPodAutoscalers_DefaultsUpdateModeToAuto(t *testing.T) {
 		t.Fatal("vpa list incomplete")
 	}
 
-	if len(got) != 2 || got[0].UpdateMode != "Auto" || got[1].UpdateMode != "Auto" {
-		t.Fatalf("vpas = %+v, want both in update mode Auto", got)
+	if len(got) != 2 || got[0].UpdateMode != "Recreate" || got[1].UpdateMode != "Recreate" {
+		t.Fatalf("vpas = %+v, want both in update mode Recreate", got)
 	}
 }
 
