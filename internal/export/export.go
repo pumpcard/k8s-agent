@@ -106,6 +106,8 @@ func RunCycle(ctx context.Context, log *slog.Logger, client kubernetes.Interface
 	kedaMetrics := collector.CollectScaledObjects(ctx, dynClient, clusterID)
 	payload.Metrics.KEDA = kedaMetrics
 
+	payload.Metrics.ServerVersion, payload.Metrics.ResizeSubresourceAvailable = collector.CollectServerInfo(client)
+
 	logScaledObjects(log, kedaMetrics)
 
 	if !pumpCfg.Enabled {
