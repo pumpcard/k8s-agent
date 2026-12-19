@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 
@@ -10,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 )
 
@@ -41,16 +43,24 @@ const defaultVPAUpdateMode = "Recreate"
 
 // CollectVerticalPodAutoscalers lists every VerticalPodAutoscaler. A false bool means the
 // read failed; the empty slice is not "no VPAs". A missing CRD is a complete empty list.
+// A 404 is treated as a missing CRD only when discovery shows the API group is absent.
 // Either way the snapshot itself still succeeds.
-func CollectVerticalPodAutoscalers(ctx context.Context, dynClient dynamic.Interface) (bool, []VPAInfo) {
+func CollectVerticalPodAutoscalers(ctx context.Context, disco discovery.DiscoveryInterface, dynClient dynamic.Interface) (bool, []VPAInfo) {
 	if dynClient == nil {
 		return false, []VPAInfo{}
 	}
 	list, err := dynClient.Resource(vpaGVR).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
-			vpaLog.Info("vpa_crd_not_installed", "error", err)
-			return true, []VPAInfo{}
+			served, discoErr := vpaAPIServed(disco)
+			if discoErr != nil {
+				vpaLog.Warn("vpa_list_failed", "error", discoErr)
+				return false, []VPAInfo{}
+			}
+			if !served {
+				vpaLog.Info("vpa_crd_not_installed", "error", err)
+				return true, []VPAInfo{}
+			}
 		}
 		vpaLog.Warn("vpa_list_failed", "error", err)
 		return false, []VPAInfo{}
@@ -61,6 +71,28 @@ func CollectVerticalPodAutoscalers(ctx context.Context, dynClient dynamic.Interf
 	}
 	vpaLog.Info("vpas_collected", "count", len(vpas))
 	return true, vpas
+}
+
+// vpaAPIServed reports whether discovery lists the autoscaling.k8s.io group.
+// A v1 list 404 with the group still present means the CRD is installed under another version.
+func vpaAPIServed(disco discovery.DiscoveryInterface) (bool, error) {
+	if disco == nil {
+		return false, errors.New("discovery client is nil")
+	}
+	groups, err := disco.ServerGroups()
+	if err != nil {
+		return false, err
+	}
+	// A real API server always lists groups such as core v1. An empty answer is a failed lookup.
+	if groups == nil || len(groups.Groups) == 0 {
+		return false, errors.New("discovery returned no API groups")
+	}
+	for _, group := range groups.Groups {
+		if group.Name == vpaGVR.Group {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func vpaFromUnstructured(obj *unstructured.Unstructured) VPAInfo {
