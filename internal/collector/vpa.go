@@ -7,7 +7,6 @@ import (
 	"os"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -51,7 +50,7 @@ func CollectVerticalPodAutoscalers(ctx context.Context, disco discovery.Discover
 	}
 	list, err := dynClient.Resource(vpaGVR).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
+		if apierrors.IsNotFound(err) {
 			served, discoErr := vpaAPIServed(disco)
 			if discoErr != nil {
 				vpaLog.Warn("vpa_list_failed", "error", discoErr)
