@@ -108,6 +108,8 @@ func RunCycle(ctx context.Context, log *slog.Logger, client kubernetes.Interface
 
 	payload.Metrics.ServerVersion, payload.Metrics.ResizeSubresourceAvailable = collector.CollectServerInfo(client)
 	payload.Metrics.VPAListComplete, payload.Metrics.VerticalPodAutoscalers = collector.CollectVerticalPodAutoscalers(ctx, dynClient)
+	payload.Metrics.LimitRangesComplete, payload.Metrics.LimitRanges = collector.CollectLimitRanges(ctx, client)
+	payload.Metrics.ResourceQuotasComplete, payload.Metrics.ResourceQuotas = collector.CollectResourceQuotas(ctx, client)
 
 	logScaledObjects(log, kedaMetrics)
 
