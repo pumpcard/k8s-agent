@@ -4,16 +4,21 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"reflect"
 	"strings"
 	"testing"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/discovery"
+	fakediscovery "k8s.io/client-go/discovery/fake"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 )
 
@@ -34,6 +39,30 @@ func newVPAFakeClient(objects ...runtime.Object) *dynamicfake.FakeDynamicClient 
 	)
 }
 
+func vpaDiscovery(groupVersions ...string) discovery.DiscoveryInterface {
+	client := k8sfake.NewSimpleClientset()
+	fd := client.Discovery().(*fakediscovery.FakeDiscovery)
+	fd.Resources = []*metav1.APIResourceList{{
+		GroupVersion: "v1",
+		APIResources: []metav1.APIResource{{Name: "pods"}},
+	}}
+	for _, groupVersion := range groupVersions {
+		fd.Resources = append(fd.Resources, &metav1.APIResourceList{
+			GroupVersion: groupVersion,
+			APIResources: []metav1.APIResource{{Name: "verticalpodautoscalers"}},
+		})
+	}
+	return fd
+}
+
+type failingDiscovery struct {
+	discovery.DiscoveryInterface
+}
+
+func (failingDiscovery) ServerGroups() (*metav1.APIGroupList, error) {
+	return nil, errors.New("discovery unavailable")
+}
+
 func TestCollectVerticalPodAutoscalers(t *testing.T) {
 	auto := vpaObject("payments", "checkout-api-vpa", map[string]any{
 		"targetRef":    map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "name": "checkout-api"},
@@ -44,7 +73,7 @@ func TestCollectVerticalPodAutoscalers(t *testing.T) {
 		"updatePolicy": map[string]any{"updateMode": "Off"},
 	})
 
-	complete, got := CollectVerticalPodAutoscalers(context.Background(), newVPAFakeClient(auto, off))
+	complete, got := CollectVerticalPodAutoscalers(context.Background(), vpaDiscovery("autoscaling.k8s.io/v1"), newVPAFakeClient(auto, off))
 	if !complete {
 		t.Fatal("vpa list incomplete")
 	}
@@ -77,7 +106,7 @@ func TestCollectVerticalPodAutoscalers_DefaultsUpdateModeToRecreate(t *testing.T
 		"updatePolicy": map[string]any{"minReplicas": int64(2)},
 	})
 
-	complete, got := CollectVerticalPodAutoscalers(context.Background(), newVPAFakeClient(noPolicy, policyWithoutMode))
+	complete, got := CollectVerticalPodAutoscalers(context.Background(), vpaDiscovery("autoscaling.k8s.io/v1"), newVPAFakeClient(noPolicy, policyWithoutMode))
 	if !complete {
 		t.Fatal("vpa list incomplete")
 	}
@@ -91,12 +120,14 @@ func TestCollectVerticalPodAutoscalers_ListErrors(t *testing.T) {
 	tests := []struct {
 		name         string
 		err          error
+		disco        discovery.DiscoveryInterface
 		wantComplete bool
 		wantJSON     string
 		wantLog      string
 	}{
-		{name: "crd not installed", err: apierrors.NewNotFound(vpaGVR.GroupResource(), ""), wantComplete: true, wantJSON: "[]", wantLog: "vpa_crd_not_installed"},
-		{name: "forbidden", err: apierrors.NewForbidden(vpaGVR.GroupResource(), "", nil), wantComplete: false, wantJSON: "[]", wantLog: "vpa_list_failed"},
+		{name: "crd not installed", err: apierrors.NewNotFound(vpaGVR.GroupResource(), ""), disco: vpaDiscovery(), wantComplete: true, wantJSON: "[]", wantLog: "vpa_crd_not_installed"},
+		{name: "group served without v1", err: apierrors.NewNotFound(vpaGVR.GroupResource(), ""), disco: vpaDiscovery("autoscaling.k8s.io/v1beta2"), wantComplete: false, wantJSON: "[]", wantLog: "vpa_list_failed"},
+		{name: "forbidden", err: apierrors.NewForbidden(vpaGVR.GroupResource(), "", nil), disco: vpaDiscovery("autoscaling.k8s.io/v1"), wantComplete: false, wantJSON: "[]", wantLog: "vpa_list_failed"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -110,7 +141,7 @@ func TestCollectVerticalPodAutoscalers_ListErrors(t *testing.T) {
 				return true, nil, tt.err
 			})
 
-			complete, got := CollectVerticalPodAutoscalers(context.Background(), dynClient)
+			complete, got := CollectVerticalPodAutoscalers(context.Background(), tt.disco, dynClient)
 
 			if complete != tt.wantComplete {
 				t.Fatalf("complete = %v, want %v", complete, tt.wantComplete)
@@ -129,8 +160,38 @@ func TestCollectVerticalPodAutoscalers_ListErrors(t *testing.T) {
 	}
 }
 
+func TestCollectVerticalPodAutoscalers_EmptyDiscoveryOnNotFoundIsIncomplete(t *testing.T) {
+	dynClient := newVPAFakeClient()
+	dynClient.PrependReactor("list", "verticalpodautoscalers", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewNotFound(vpaGVR.GroupResource(), "")
+	})
+	client := k8sfake.NewSimpleClientset()
+	client.Discovery().(*fakediscovery.FakeDiscovery).Resources = nil
+	complete, got := CollectVerticalPodAutoscalers(context.Background(), client.Discovery(), dynClient)
+	if complete {
+		t.Fatal("empty discovery reported a complete VPA list")
+	}
+	if data, _ := json.Marshal(got); string(data) != "[]" {
+		t.Fatalf("vpas json = %s, want []", data)
+	}
+}
+
+func TestCollectVerticalPodAutoscalers_DiscoveryErrorOnNotFoundIsIncomplete(t *testing.T) {
+	dynClient := newVPAFakeClient()
+	dynClient.PrependReactor("list", "verticalpodautoscalers", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewNotFound(vpaGVR.GroupResource(), "")
+	})
+	complete, got := CollectVerticalPodAutoscalers(context.Background(), failingDiscovery{vpaDiscovery()}, dynClient)
+	if complete {
+		t.Fatal("discovery failure reported a complete VPA list")
+	}
+	if data, _ := json.Marshal(got); string(data) != "[]" {
+		t.Fatalf("vpas json = %s, want []", data)
+	}
+}
+
 func TestCollectVerticalPodAutoscalers_NilClient(t *testing.T) {
-	complete, got := CollectVerticalPodAutoscalers(context.Background(), nil)
+	complete, got := CollectVerticalPodAutoscalers(context.Background(), vpaDiscovery(), nil)
 	if complete {
 		t.Fatal("nil client reported a complete list")
 	}
